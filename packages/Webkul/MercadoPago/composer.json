@@ -1,0 +1,27 @@
+{
+    "name": "bagisto/mercadopago",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Bagisto",
+            "email": "support@bagisto.com"
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "Webkul\\MercadoPago\\": "src/"
+        }
+    },
+    "require": {
+        "mercadopago/dx-php": "2.5.3"
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Webkul\\MercadoPago\\Providers\\MercadoPagoServiceProvider"
+            ],
+            "aliases": {}
+        }
+    },
+    "minimum-stability": "dev"
+}
