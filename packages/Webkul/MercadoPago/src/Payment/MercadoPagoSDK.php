@@ -13,10 +13,14 @@ class MercadoPagoSDK
     protected string $accessToken = '';
 
     /**
-     * Configure the Mercado Pago SDK with the given access token.
+     * Configure the Mercado Pago SDK with the given access token, once per token per request.
      */
     public function setAccessToken(string $token): void
     {
+        if ($this->accessToken === $token) {
+            return;
+        }
+
         $this->accessToken = $token;
 
         MercadoPagoSDKClient::setAccessToken($token);
@@ -24,9 +28,6 @@ class MercadoPagoSDK
 
     /**
      * Submit a payment to Mercado Pago and return the saved payment entity.
-     *
-     * Returns the Mercado Pago Payment entity in production; typed loosely as
-     * `object` so the SDK's manager-dependent setters can be bypassed in tests.
      */
     public function processPayment(array $paymentData): object
     {
@@ -39,5 +40,15 @@ class MercadoPagoSDK
         $payment->save();
 
         return $payment;
+    }
+
+    /**
+     * Read a payment back from Mercado Pago, the only account of a payment the module trusts.
+     */
+    public function findPayment(string $paymentId): ?object
+    {
+        $payment = MercadoPagoPaymentSDK::find_by_id($paymentId);
+
+        return $payment ?: null;
     }
 }

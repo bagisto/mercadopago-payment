@@ -1,171 +1,144 @@
-import { Page, expect } from "@playwright/test";
+import { expect, type Page, type Response } from "@playwright/test";
+import { BasePage } from "../BasePage";
+import { generateEmail } from "../../utils/faker";
 
-/**
- * Suggested data-testid additions for Bagisto shop:
- *   data-testid="search-input"
- *   data-testid="product-card"
- *   data-testid="add-to-cart-btn"
- *   data-testid="cart-icon"
- *   data-testid="continue-checkout"
- *   data-testid="proceed-btn"
- *   data-testid="place-order-btn"
- *   data-testid="payment-method-{code}"
- *   data-testid="shipping-method-{code}"
- */
-
-export interface GuestAddress {
-    email: string;
-    firstName: string;
-    lastName: string;
-    street: string;
-    city: string;
-    postcode: string;
-    phone: string;
-    country: string;
-    state: string;
-}
-
-export class CheckoutPage {
-    constructor(protected page: Page) {}
-
-    // ── Locators ──────────────────────────────────────
-
-    get searchInput() {
-        return this.page.getByRole("textbox", { name: /search/i });
+export class CheckoutPage extends BasePage {
+    constructor(page: Page) {
+        super(page);
     }
 
-    get searchResultProduct() {
-        return this.page.locator(".product-card").first();
+    private get productForm() {
+        return this.page.locator('form:has(input[name="product_id"])');
     }
 
-    get productDetailAddToCart() {
-        return this.page.getByRole("button", { name: /add to cart/i }).first();
+    private get addToCartButton() {
+        return this.productForm.getByRole("button", { name: "Add To Cart" });
     }
 
-    get addCartSuccessToast() {
+    private get addedToCartToast() {
         return this.page.getByText("Item Added Successfully").first();
     }
 
-    get cartIcon() {
-        return this.page.locator('[class*="icon-cart"], [class*="cart-icon"], [href*="checkout/cart"]').first();
+    private get cookieAcceptButton() {
+        return this.page.locator(".js-cookie-consent").getByRole("button", { name: "Accept" });
     }
 
-    get continueToCheckout() {
-        return this.page.locator('a[href*="checkout"], a:has-text("Continue to Checkout")').first();
+    private get proceedToCheckoutLink() {
+        return this.page.getByRole("link", { name: "Proceed To Checkout" });
     }
 
-    get proceedButton() {
+    private get proceedButton() {
         return this.page.getByRole("button", { name: "Proceed" });
     }
 
-    get freeShippingOption() {
-        return this.page.getByText("Free Shipping").first();
-    }
-
-    get flatRateShippingOption() {
-        return this.page.getByText("Flat Rate").first();
-    }
-
-    get mercadopagoPaymentOption() {
-        return this.page.locator('label[for="mercadopago"].block').first();
-    }
-
-    get placeOrderButton() {
+    private get placeOrderButton() {
         return this.page.getByRole("button", { name: "Place Order" });
     }
 
-    // ── Actions ───────────────────────────────────────
-
-    async searchAndOpenProduct(productName: string): Promise<void> {
-        const urlKey = productName
-            .toLowerCase()
-            .replace(/[^a-z0-9\s-]/g, "")
-            .replace(/\s+/g, "-")
-            .replace(/-+/g, "-")
-            .replace(/^-+|-+$/g, "");
-
-        await this.page.goto(urlKey);
-        await this.page.waitForLoadState("domcontentloaded");
+    private textLabel(forId: string) {
+        return this.page.locator(`label[for="${forId}"]`).filter({ hasText: /\S/ });
     }
 
-    async addToCart(): Promise<void> {
-        await this.productDetailAddToCart.waitFor({ state: "visible", timeout: 10000 });
-        await this.productDetailAddToCart.click();
-        await this.addCartSuccessToast.waitFor({ state: "visible", timeout: 10000 });
+    private async dismissCookieNoticeIfShown() {
+        if (await this.cookieAcceptButton.isVisible()) {
+            await this.cookieAcceptButton.click();
+
+            await expect(this.cookieAcceptButton).toBeHidden();
+        }
     }
 
-    async navigateToCheckout(): Promise<void> {
-        await this.cartIcon.click();
-        await this.continueToCheckout.waitFor({ state: "visible", timeout: 5000 });
-        await this.continueToCheckout.click();
-        await this.page.waitForLoadState("networkidle");
+    private async fillGuestAddress() {
+        await this.page.getByRole("textbox", { name: "Company Name" }).fill("Webkul");
+        await this.page.getByRole("textbox", { name: "First Name" }).fill("Demo");
+        await this.page.getByRole("textbox", { name: "Last Name" }).fill("Guest");
+        await this.page.locator('input[name="billing\\.email"]').fill(generateEmail());
+        await this.page.getByRole("textbox", { name: "Street Address" }).fill("North Street");
+        await this.page.locator('select[name="billing\\.country"]').selectOption("IN");
+        await this.page.locator('select[name="billing\\.state"]').selectOption("UP");
+        await this.page.getByRole("textbox", { name: "City" }).fill("Test City");
+        await this.page.getByRole("textbox", { name: "Zip/Postcode" }).fill("123456");
+        await this.page.getByRole("textbox", { name: "Phone" }).fill("2365432789");
     }
 
-    async proceedFromBilling(): Promise<void> {
-        await this.proceedButton.waitFor({ state: "visible", timeout: 5000 });
+    private async waitForPaymentMethodSaved() {
+        await expect
+            .poll(
+                async () => {
+                    const response = await this.page.request
+                        .get("api/checkout/onepage/summary")
+                        .catch(() => null);
+
+                    if (!response || !response.ok()) {
+                        return null;
+                    }
+
+                    const body = await response.json().catch(() => null);
+
+                    return body?.data?.payment_method ?? null;
+                },
+                {
+                    message: "the selected payment method was never saved on the cart",
+                    timeout: 30 * 1000,
+                },
+            )
+            .toBe("mercadopago");
+    }
+
+    private async assertOrderAccepted(response: Response) {
+        if (response.ok()) {
+            return;
+        }
+
+        const body = await response.text().catch(() => "");
+
+        throw new Error(`checkout failed (${response.status()}): ${body.trim().slice(0, 300)}`);
+    }
+
+    async addProductToCart(urlKey: string) {
+        await this.visit(urlKey);
+
+        await expect(this.productForm).toBeVisible();
+
+        await this.addToCartButton.click();
+
+        await expect(this.addedToCartToast).toBeVisible();
+    }
+
+    async payAsGuestWithMercadoPago() {
+        await this.visit("checkout/cart");
+        await this.dismissCookieNoticeIfShown();
+        await this.proceedToCheckoutLink.click();
+
+        await expect(this.page).toHaveURL(/checkout\/onepage/);
+
+        await this.fillGuestAddress();
         await this.proceedButton.click();
-        await this.page.waitForLoadState("networkidle");
-    }
 
-    async fillGuestBillingAddress(address: GuestAddress): Promise<void> {
-        await this.page.getByRole("textbox", { name: /first name/i }).fill(address.firstName);
-        await this.page.getByRole("textbox", { name: /last name/i }).fill(address.lastName);
-        await this.page.getByRole("textbox", { name: /email/i }).fill(address.email);
-        await this.page.getByRole("textbox", { name: /street/i }).fill(address.street);
-        await this.page.getByRole("textbox", { name: /city/i }).fill(address.city);
-        await this.page.getByRole("textbox", { name: /zip|postcode/i }).fill(address.postcode);
-        await this.page.getByRole("textbox", { name: /telephone|phone/i }).fill(address.phone);
+        await this.textLabel("free_free").click();
+        await expect(this.page.locator("input#free_free")).toBeChecked();
 
-        await this.page.locator('select[name*="country"]').first().selectOption(address.country);
-        await this.page.locator('select[name*="state"], select[name*="region"]').first().waitFor({
-            state: "visible",
-            timeout: 5000,
-        });
-        await this.page.locator('select[name*="state"], select[name*="region"]').first().selectOption(address.state);
-    }
+        await Promise.all([
+            this.page.waitForResponse((response) =>
+                response.url().includes("checkout/onepage/payment-methods"),
+            ),
+            this.textLabel("mercadopago").click(),
+        ]);
 
-    async selectFreeShipping(): Promise<void> {
-        await this.freeShippingOption.waitFor({ state: "visible", timeout: 10000 });
-        await this.freeShippingOption.click();
-    }
+        await expect(this.page.locator("input#mercadopago")).toBeChecked();
 
-    async selectFlatRateShipping(): Promise<void> {
-        await this.flatRateShippingOption.waitFor({ state: "visible", timeout: 10000 });
-        await this.flatRateShippingOption.click();
-    }
+        await this.waitForPaymentMethodSaved();
+        await expect(this.placeOrderButton).toBeEnabled({ timeout: 60 * 1000 });
 
-    async selectMercadoPagoPayment(): Promise<void> {
-        await this.mercadopagoPaymentOption.waitFor({ state: "visible", timeout: 10000 });
-        await this.mercadopagoPaymentOption.click();
-    }
+        const orderResponse = this.page.waitForResponse(
+            (response) =>
+                response.url().includes("/api/checkout/onepage/orders")
+                && response.request().method() === "POST",
+            { timeout: 90 * 1000 },
+        );
 
-    async placeOrder(): Promise<void> {
-        await this.placeOrderButton.waitFor({ state: "visible", timeout: 10000 });
         await this.placeOrderButton.click();
-    }
+        await this.assertOrderAccepted(await orderResponse);
 
-    async completeGuestCheckout(productName: string): Promise<void> {
-        const email = `guest-${Date.now()}@example.com`;
-
-        await this.searchAndOpenProduct(productName);
-        await this.addToCart();
-        await this.navigateToCheckout();
-
-        await this.fillGuestBillingAddress({
-            email,
-            firstName: "Mercado",
-            lastName: "Pago Guest",
-            street: "123 Payment Street",
-            city: "Payment City",
-            postcode: "12345",
-            phone: "11234567890",
-            country: "IN",
-            state: "UP",
-        });
-
-        await this.proceedFromBilling();
-        await this.selectFreeShipping();
-        await this.selectMercadoPagoPayment();
-        await this.placeOrder();
+        await expect(this.page).toHaveURL(/mercadopago\/redirect/, { timeout: 30 * 1000 });
     }
 }

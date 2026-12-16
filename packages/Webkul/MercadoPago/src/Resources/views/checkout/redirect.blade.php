@@ -1,8 +1,4 @@
 @php
-    $cart = cart()->getCart();
-
-    $publicKey = app(\Webkul\MercadoPago\Payment\MercadoPagoPayment::class)->getPublicKey();
-
     $localeMapping = [
         'es'    => 'es-AR',
         'pt_BR' => 'pt-BR',
@@ -12,13 +8,17 @@
 
     $mercadoPagoLocale = $localeMapping[$currentLocale] ?? 'en-US';
 
-    $isRtl = in_array($currentLocale, ['ar', 'fa', 'he']);
+    $direction = core()->getCurrentLocale()->direction ?? 'ltr';
 
-    $style = core()->getConfigData('sales.payment_methods.mercadopago.style') ?: 'default';
+    $channel = core()->getCurrentChannel();
+
+    $amount = $payment->getAmount($cart);
+
+    $buyNow = $cart->is_buy_now ? ['buy_now' => cart()->buyNowToken($cart->id)] : [];
 @endphp
 
 <!DOCTYPE html>
-<html lang="{{ app()->getLocale() }}" dir="{{ core()->getCurrentLocale()->direction }}">
+<html lang="{{ $currentLocale }}" dir="{{ $direction }}">
     <head>
         <meta charset="UTF-8">
 
@@ -40,42 +40,76 @@
     <body>
         {!! view_render_event('bagisto.shop.mercadopago.redirect.before') !!}
 
-        <div class="loader flex h-screen items-center justify-center">
+        <div class="loader mp-loader">
+            <span class="mp-spinner"></span>
+
             <span>@lang('mercadopago::app.redirect.loading')</span>
         </div>
 
-        <section class="payment-form mt-20 hidden h-screen items-center justify-center {{ $isRtl ? 'rtl' : 'ltr' }}">
-            <div class="container__payment">
-                <div class="form-payment mt-20 m-auto max-w-md rounded-2xl border-2 border-gray-500 p-0 shadow-md">
-                    <div id="paymentBrick_container"></div>
+        <main class="payment-form mp-page" hidden>
+            <header class="mp-header">
+                @if ($channel->logo_url)
+                    <img
+                        src="{{ $channel->logo_url }}"
+                        alt="{{ $channel->name }}"
+                        class="mp-logo"
+                    >
+                @else
+                    <p class="mp-store">{{ $channel->name }}</p>
+                @endif
+
+                <div class="mp-amount">
+                    <span class="mp-amount__label">@lang('mercadopago::app.redirect.amount-to-pay')</span>
+
+                    <span class="mp-amount__value">{{ core()->formatBasePrice($amount) }}</span>
                 </div>
+            </header>
+
+            <div class="mp-card">
+                <div id="paymentBrick_container"></div>
             </div>
-        </section>
+
+            <footer class="mp-footer">
+                <span class="mp-secure">@lang('mercadopago::app.redirect.secure-payment')</span>
+
+                <a href="{{ route('mercadopago.cancel', $buyNow) }}" class="mp-cancel">
+                    @lang('mercadopago::app.redirect.cancel')
+                </a>
+            </footer>
+        </main>
 
         {!! view_render_event('bagisto.shop.mercadopago.redirect.after') !!}
 
         <script>
             (function () {
-                const processPaymentUrl = @json(route('mercadopago.process-payment-card'));
-                const createOrderUrl    = @json(route('mercadopago.create-order'));
+                const processPaymentUrl = @json(route('mercadopago.process_payment_card', $buyNow));
+                const createOrderUrl    = @json(route('mercadopago.create_order', $buyNow));
                 const cartRedirectUrl   = @json(route('shop.checkout.cart.index'));
                 const successUrl        = @json(route('shop.checkout.onepage.success'));
                 const csrfToken         = @json(csrf_token());
-                const failureMessage    = @json(trans('mercadopago::app.response.payment-failed'));
+                const amount            = @json($amount);
 
-                const mp = new MercadoPago(@json($publicKey), {
+                const messages = {
+                    failed: @json(trans('mercadopago::app.response.payment-failed')),
+                    pending: @json(trans('mercadopago::app.response.payment-pending')),
+                    unavailable: @json(trans('mercadopago::app.response.payment-form-unavailable')),
+                };
+
+                const mp = new MercadoPago(@json($payment->getPublicKey()), {
                     locale: @json($mercadoPagoLocale),
                 });
 
                 const bricksBuilder = mp.bricks();
 
-                const redirectToCart = (message) => {
+                const redirectTo = (url, message) => {
                     if (message) {
                         alert(message);
                     }
 
-                    window.location.href = cartRedirectUrl;
+                    window.location.href = url || cartRedirectUrl;
                 };
+
+                const redirectToCart = (message) => redirectTo(cartRedirectUrl, message);
 
                 const createOrder = () => {
                     fetch(createOrderUrl, {
@@ -86,17 +120,23 @@
                             'Accept': 'application/json',
                         },
                     })
-                    .then((response) => response.json())
-                    .then((data) => {
+                    .then((response) => response.json().then((data) => ({ ok: response.ok, data })))
+                    .then(({ ok, data }) => {
+                        if (! ok) {
+                            redirectTo(data.redirect_url, data.message || messages.failed);
+
+                            return;
+                        }
+
                         window.location.href = data.redirect_url || successUrl;
                     })
-                    .catch(() => redirectToCart(failureMessage));
+                    .catch(() => redirectToCart(messages.failed));
                 };
 
                 const renderPaymentBrick = async () => {
                     const settings = {
                         initialization: {
-                            amount: {{ $cart->grand_total }},
+                            amount: amount,
                         },
 
                         customization: {
@@ -107,7 +147,7 @@
 
                             visual: {
                                 style: {
-                                    theme: @json($style),
+                                    theme: @json($payment->getStyle()),
                                 },
                             },
                         },
@@ -119,19 +159,21 @@
                                 const form = document.querySelector('.payment-form');
 
                                 if (form) {
-                                    form.classList.remove('hidden');
-                                    form.classList.add('flex');
+                                    form.hidden = false;
                                 }
                             },
 
                             onSubmit: ({ selectedPaymentMethod, formData }) => {
-                                formData.transaction_amount = {{ $cart->grand_total }};
-
                                 return new Promise((resolve, reject) => {
-                                    if (selectedPaymentMethod !== 'credit_card' && selectedPaymentMethod !== 'debit_card') {
-                                        redirectToCart(failureMessage);
+                                    if (
+                                        selectedPaymentMethod !== 'credit_card'
+                                        && selectedPaymentMethod !== 'debit_card'
+                                    ) {
+                                        reject();
 
-                                        return reject();
+                                        redirectToCart(messages.failed);
+
+                                        return;
                                     }
 
                                     fetch(processPaymentUrl, {
@@ -145,26 +187,40 @@
                                     })
                                     .then((response) => response.json())
                                     .then((response) => {
+                                        if (response.redirect_url) {
+                                            reject();
+
+                                            redirectTo(response.redirect_url, response.message);
+
+                                            return;
+                                        }
+
                                         if (response.status === 'approved') {
                                             resolve();
 
                                             createOrder();
-                                        } else {
-                                            reject();
 
-                                            redirectToCart(failureMessage);
+                                            return;
                                         }
+
+                                        reject();
+
+                                        redirectToCart(
+                                            response.status === 'in_process' || response.status === 'pending'
+                                                ? messages.pending
+                                                : (response.message || messages.failed)
+                                        );
                                     })
                                     .catch(() => {
                                         reject();
 
-                                        redirectToCart(failureMessage);
+                                        redirectToCart(messages.failed);
                                     });
                                 });
                             },
 
                             onError: () => {
-                                redirectToCart(failureMessage);
+                                redirectToCart(messages.failed);
                             },
                         },
                     };
@@ -176,7 +232,7 @@
                     );
                 };
 
-                renderPaymentBrick();
+                renderPaymentBrick().catch(() => redirectToCart(messages.unavailable));
             })();
         </script>
     </body>
