@@ -3,6 +3,7 @@
 namespace Webkul\MercadoPago\Providers;
 
 use Illuminate\Support\ServiceProvider;
+use Webkul\MercadoPago\Console\Commands\InstallCommand;
 
 class MercadoPagoServiceProvider extends ServiceProvider
 {
@@ -11,9 +12,9 @@ class MercadoPagoServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->register(EventServiceProvider::class);
-
         $this->registerConfig();
+
+        $this->registerCommands();
     }
 
     /**
@@ -46,6 +47,20 @@ class MercadoPagoServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(
             dirname(__DIR__).'/Config/bagisto-vite.php', 'bagisto-vite.viters'
         );
+    }
+
+    /**
+     * Register the package's console commands.
+     */
+    protected function registerCommands(): void
+    {
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        $this->commands([
+            InstallCommand::class,
+        ]);
     }
 
     /**

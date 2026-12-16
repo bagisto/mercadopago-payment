@@ -1,5 +1,13 @@
 {
     "name": "bagisto/mercadopago",
+    "description": "Mercado Pago payment gateway for Bagisto.",
+    "keywords": [
+        "bagisto",
+        "mercadopago",
+        "payment-gateway",
+        "laravel",
+        "webkul"
+    ],
     "license": "MIT",
     "authors": [
         {
@@ -13,7 +21,8 @@
         }
     },
     "require": {
-        "mercadopago/dx-php": "2.5.3"
+        "php": "^8.4",
+        "mercadopago/dx-php": "^2.6"
     },
     "extra": {
         "laravel": {

@@ -1,15 +1,7 @@
-# Bagisto Mercado Pago
-
-## Table of Contents
-
-1. [Introduction](#1-introduction)
-2. [Requirements](#2-requirements)
-3. [Installation](#3-installation)
-4. [Automated Tests (No Credentials Required)](#4-automated-tests-no-credentials-required)
-5. [Credentials (Client Responsibility)](#5-credentials-client-responsibility)
-6. [Sandbox Testing (Requires Client Credentials)](#6-sandbox-testing-requires-client-credentials)
-7. [Rebuilding Frontend Assets](#7-rebuilding-frontend-assets)
-8. [Official References](#8-official-references)
+<p align="center">
+    <img src="https://bagisto.com/wp-content/themes/bagisto/images/logo.png" />
+    <h2 align="center">Bagisto Mercado Pago</h2>
+</p>
 
 ---
 
@@ -24,19 +16,24 @@ Features:
 - Renders Mercado Pago Bricks for secure card payment collection.
 - Processes card payments through the Mercado Pago PHP SDK.
 - Supports sandbox and production credentials from the admin configuration.
-- Creates and invoices Bagisto orders after successful payment approval.
+- Confirms every payment with Mercado Pago server-side before an order exists.
+- Accepts Mercado Pago webhooks, so a payment approved after the customer leaves still becomes an order, with the notification's signature verified.
+- Creates and invoices Bagisto orders, and records the Mercado Pago reference as an order transaction.
+- Ships a `mercadopago:install` artisan command that publishes assets and reports exactly what still needs configuring.
+
+> **Before going live:** the automated tests mock or stub Mercado Pago, and the maintainers have not verified this
+> module against a live Mercado Pago account. Run through [Sandbox Testing](#7-sandbox-testing) with your own
+> test credentials before accepting real payments.
 
 ## 2. Requirements
 
-- Bagisto `v2.4.2`
-- PHP `^8.3`
-- `mercadopago/dx-php` `^2.0` (included via root `composer.json`)
-- Node `18+` and npm (only needed to rebuild frontend assets)
-- A Mercado Pago developer account with valid Latin American business documentation (provided by the client — see §5)
+- **Bagisto**: v2.5.2
+- **PHP**: 8.4 or higher
+- A Mercado Pago account in a country where Mercado Pago operates
 
 ## 3. Installation
 
-1. Place this package under `packages/Webkul/MercadoPago`.
+1. Copy the `packages` folder of this repository into your Bagisto project root, so the module sits at `packages/Webkul/MercadoPago`.
 
 2. Add the PSR-4 autoload entry in the root `composer.json`:
 
@@ -50,62 +47,54 @@ Features:
     Webkul\MercadoPago\Providers\MercadoPagoServiceProvider::class,
     ```
 
-4. Register the module service provider in `config/concord.php`:
+4. Add the PSR-4 test namespace in the root `composer.json` under `autoload-dev` (only needed to run this package's tests):
 
-    ```php
-    Webkul\MercadoPago\Providers\ModuleServiceProvider::class,
+    ```json
+    "Webkul\\MercadoPago\\Tests\\": "packages/Webkul/MercadoPago/tests"
     ```
 
 5. Run the following commands from the project root:
 
     ```sh
-    composer require mercadopago/dx-php:^2.0 --with-all-dependencies
+    composer require mercadopago/dx-php:^2.6 --with-all-dependencies
     composer dump-autoload
-    php artisan vendor:publish --provider="Webkul\MercadoPago\Providers\MercadoPagoServiceProvider" --force
-    php artisan optimize:clear
+    php artisan mercadopago:install
     ```
 
-At this point the package is installed and registered. Credential configuration and manual testing come later (§5 and §6).
+## 4. Automated Tests
 
-## 4. Automated Tests (No Credentials Required)
-
-Run these immediately after installation to verify the module is wired correctly. The SDK is mocked, so no Mercado Pago credentials are needed.
+No Mercado Pago credentials are needed for either suite.
 
 ### Pest (Unit + Feature)
 
-From the project root:
+From the Bagisto project root:
 
 ```sh
-vendor/bin/pest --testsuite="MercadoPago Unit Test","MercadoPago Feature Test"
+vendor/bin/pest --test-directory=packages/Webkul/MercadoPago/tests packages/Webkul/MercadoPago/tests
 ```
 
-Expected: **17 passing**.
+The package binds its own test case in `tests/Pest.php`, so only the `autoload-dev` namespace from the installation steps is required.
 
-Covers payment-method registration, credential accessor logic, redirect guards, cancel path, order + invoice creation, card-payment processing, and SDK-failure handling.
+### Playwright (End-to-End)
 
-### Playwright (e2e smoke)
-
-Requires a running Laravel server:
+Run against a running, seeded Bagisto store. The base URL comes from `APP_URL`, falling back to `BASE_URL`. The suite uses the shared helpers in Bagisto's own `tests/e2e-pw/helpers`, so the package must be inside a Bagisto project.
 
 ```sh
-php artisan serve --port=8765 &
-
-cd packages/Webkul/MercadoPago/tests/e2e-pw
+cd packages/Webkul/MercadoPago
 npm install
-npx playwright install --with-deps chromium
-
-BASE_URL=http://127.0.0.1:8765 npx playwright test
+npm run install:browsers
+npm run test:e2e
 ```
 
-Expected: **8 passing**. Covers storefront page loads and the three payment route contracts (redirect guard, cancel redirect, POST-only `create-order`).
+The checkout specs stub the Mercado Pago SDK in the browser.
 
-## 5. Credentials (Client Responsibility)
+## 5. Credentials
 
-Credentials **must be generated by the client** on their own Mercado Pago developer account. They cannot be shared, copy-pasted from the internet, or generated by anyone without a Latin American tax ID.
+Credentials are issued per Mercado Pago account, and Mercado Pago does not publish shared test keys. Generate them from your own developer dashboard, and never commit them to a repository.
 
-### How the client generates credentials
+### Generating credentials
 
-1. Create a Mercado Pago account at the regional developer portal matching the client's country:
+1. Create a Mercado Pago account at the regional developer portal matching your country:
 
     | Country | Portal URL |
     |---|---|
@@ -117,7 +106,7 @@ Credentials **must be generated by the client** on their own Mercado Pago develo
     | Peru | `https://www.mercadopago.com.pe/developers/panel/app` |
     | Uruguay | `https://www.mercadopago.com.uy/developers/panel/app` |
 
-2. Click **Create application**, name it (e.g. `<Client Store> Production`), choose:
+2. Click **Create application**, name it (e.g. `<Your Store> Production`), choose:
     - Product: **Checkout Bricks**
     - Integration type: **Online payments**
 
@@ -131,7 +120,7 @@ Credentials **must be generated by the client** on their own Mercado Pago develo
 
 ### Admin field mapping
 
-Once the client provides the credentials, open **Configure → Sales → Payment Methods → Mercado Pago** in the Bagisto admin panel and fill in:
+Open **Configure → Sales → Payment Methods → Mercado Pago** in the Bagisto admin panel and fill in:
 
 | Mercado Pago dashboard | Bagisto admin field |
 |---|---|
@@ -139,12 +128,58 @@ Once the client provides the credentials, open **Configure → Sales → Payment
 | Test Access Token (`TEST-…`) | Test Access Token |
 | Production Public Key (`APP_USR-…`) | Public Key |
 | Production Access Token (`APP_USR-…`) | Access Token |
+| Webhook secret signature | Webhook Secret (see §6) |
 
 Set **Sandbox Mode = Yes** while validating with test credentials; set it to **No** before going live. Ensure **Active = Yes** so the method shows at checkout.
 
-## 6. Sandbox Testing (Requires Client Credentials)
+## 6. Webhook Setup (Strongly Recommended)
 
-Once the client has provided sandbox credentials and they are saved in the admin, the following apply for manual checkout testing in the browser.
+A card payment is not always approved while the customer is still on the page. Mercado Pago may return `pending` / `in_process` and approve it moments later, once the customer has gone.
+
+Without a webhook that later approval never reaches the store: the money is taken and no order is ever created. Configure this before going live.
+
+1. In the Mercado Pago dashboard, open **Your integrations → your application → Webhooks**.
+2. Set the notification URL to:
+
+    ```
+    https://<your-store>/mercadopago/webhook
+    ```
+
+3. Subscribe to the **Payments** (`payment`) topic.
+4. Copy the **secret signature** the dashboard shows and paste it into the Bagisto admin field **Webhook Secret**.
+
+Notes:
+
+- With a secret set, a notification whose `x-signature` does not verify is rejected with `401`.
+- Left empty, unsigned notifications are accepted — the module still re-reads the payment from Mercado Pago before creating anything, so a forged notification cannot invent an order.
+- The module also sends `notification_url` with each payment, but **omits it when the store's host is local or private** (`localhost`, a private IP, `.test`, `.local`), because Mercado Pago refuses a payment carrying a URL it cannot reach. A local development store therefore receives no webhooks; that is expected. Use a public tunnel if you need to test delivery locally.
+
+### What the endpoint answers
+
+| Situation | Status | `status` in the body |
+|---|---|---|
+| Order created from the notification | `200` | `order_created` |
+| An order already existed for that cart | `200` | `order_already_exists` |
+| Mercado Pago does not report the payment approved | `200` | `payment_not_approved` |
+| Approved, but not for this cart or not for its amount | `200` | `payment_not_confirmed` |
+| Notification is not about a payment | `200` | `ignored` |
+| Signature did not verify | `401` | `unauthorized` |
+
+Anything understood answers `200` so that Mercado Pago stops retrying a notification that is already settled, or that simply is not approved yet.
+
+### Checking it is wired up
+
+```sh
+php artisan route:list --path=mercadopago
+```
+
+`mercadopago/webhook` should be listed as `POST`. The route deliberately runs without session and CSRF middleware, because Mercado Pago calls it server to server with no cookie — a response to it sets no cookies.
+
+Mercado Pago's dashboard has a **Simulate notification** action on the webhook you configured; the delivery log there is the quickest way to confirm the store is reachable and the signature matches.
+
+## 7. Sandbox Testing
+
+With your test credentials saved in the admin and **Sandbox Mode** on, use the following to test checkout in the browser.
 
 ### Test cards (published by Mercado Pago)
 
@@ -176,11 +211,11 @@ Card numbers, CVVs, and expiry dates below are the **public test cards documente
 
 ### Test buyer/seller accounts
 
-For full end-to-end validation (including an actually-captured approved payment), Mercado Pago requires a **test seller account** (holds the app + credentials) and a **test buyer account** (used in the browser to pay). The client generates both from the official docs page for their country, for example:
+For full end-to-end validation (including an actually-captured approved payment), Mercado Pago requires a **test seller account** (holds the app + credentials) and a **test buyer account** (used in the browser to pay). Create both by following the official docs page for your country, for example:
 
 `https://www.mercadopago.com.ar/developers/en/docs/your-integrations/test/accounts`
 
-## 7. Rebuilding Frontend Assets
+## 8. Rebuilding Frontend Assets
 
 The package ships a pre-built Vite output under `publishable/themes/mercadopago/build/`. To rebuild from source after editing any file under `src/Resources/assets/`:
 
@@ -188,12 +223,26 @@ The package ships a pre-built Vite output under `publishable/themes/mercadopago/
 cd packages/Webkul/MercadoPago
 npm install
 npm run build
+
+# from the Bagisto project root
+cd ../../..
 php artisan vendor:publish --provider="Webkul\MercadoPago\Providers\MercadoPagoServiceProvider" --force
 ```
 
-## 8. Official References
+## 9. Official References
 
 - Credentials: https://www.mercadopago.com.br/developers/en/docs/your-integrations/credentials
 - Test accounts: https://www.mercadopago.com.ar/developers/en/docs/your-integrations/test/accounts
 - Checkout Bricks test cards: https://www.mercadopago.com.br/developers/en/docs/checkout-bricks/additional-content/test-cards
+- Webhooks (notification payload and `x-signature` validation): https://www.mercadopago.com.ar/developers/en/docs/your-integrations/notifications/webhooks
+- IPN (the legacy `topic` / `id` notification form): https://www.mercadopago.com.ar/developers/en/docs/your-integrations/notifications/ipn
 - PHP SDK: https://github.com/mercadopago/sdk-php
+- Reference signature validator this module's implementation is checked against: `src/MercadoPago/Webhook/WebhookSignatureValidator.php` in the SDK above
+
+## 10. License
+
+Bagisto Mercado Pago is open-sourced software licensed under the [MIT License](LICENSE).
+
+## 11. Support
+
+For issues, questions or contributions, please contact the [Webkul Team](https://webkul.com/contacts/).

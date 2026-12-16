@@ -1,57 +1,42 @@
-import { test as base, type Page } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 import fs from "fs";
-import { ADMIN_AUTH_STATE_PATH } from "./playwright.config";
 import { loginAsAdmin } from "./utils/admin";
-
-interface AdminPage extends Page {
-    fillInTinymce: (iframeSelector: string, content: string) => Promise<void>;
-}
-
-interface ShopPage extends Page {
-    fillInTinymce: (iframeSelector: string, content: string) => Promise<void>;
-}
+import { ADMIN_AUTH_STATE_PATH, ensureStateDir } from "./utils/paths";
 
 type Fixtures = {
-    adminPage: AdminPage;
-    shopPage: ShopPage;
+    adminPage: Page;
+    shopPage: Page;
 };
+
+async function saveAdminAuth(context: BrowserContext): Promise<void> {
+    ensureStateDir();
+
+    await context.storageState({ path: ADMIN_AUTH_STATE_PATH });
+}
 
 export const test = base.extend<Fixtures>({
     adminPage: async ({ browser }, use) => {
         const authExists = fs.existsSync(ADMIN_AUTH_STATE_PATH);
 
         const context = await browser.newContext(
-            authExists ? { storageState: ADMIN_AUTH_STATE_PATH } : {}
+            authExists ? { storageState: ADMIN_AUTH_STATE_PATH } : {},
         );
 
         const page = await context.newPage();
 
         if (!authExists) {
             await loginAsAdmin(page);
-            await context.storageState({ path: ADMIN_AUTH_STATE_PATH });
+            await saveAdminAuth(context);
         } else {
             await page.goto("admin/dashboard");
         }
 
         if (page.url().includes("admin/login")) {
             await loginAsAdmin(page);
-            await context.storageState({ path: ADMIN_AUTH_STATE_PATH });
+            await saveAdminAuth(context);
         }
 
-        (page as AdminPage).fillInTinymce = async (
-            iframeSelector: string,
-            content: string
-        ) => {
-            await page.waitForSelector(iframeSelector);
-            const iframe = page.frameLocator(iframeSelector);
-            const editorBody = iframe.locator("body");
-            await editorBody.focus();
-            await editorBody.press("Control+a");
-            await editorBody.press("Backspace");
-            await editorBody.pressSequentially(content);
-        };
-
-        await use(page as AdminPage);
+        await use(page);
         await context.close();
     },
 
@@ -59,20 +44,9 @@ export const test = base.extend<Fixtures>({
         const context = await browser.newContext();
         const page = await context.newPage();
 
-        (page as ShopPage).fillInTinymce = async (
-            iframeSelector: string,
-            content: string
-        ) => {
-            await page.waitForSelector(iframeSelector);
-            const iframe = page.frameLocator(iframeSelector);
-            const editorBody = iframe.locator("body");
-            await editorBody.click();
-            await editorBody.pressSequentially(content);
-        };
-
-        await use(page as ShopPage);
+        await use(page);
         await context.close();
     },
 });
 
-export { expect } from "@playwright/test";
+export { expect };
